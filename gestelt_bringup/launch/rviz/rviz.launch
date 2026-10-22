@@ -1,5 +1,5 @@
 <launch>
-  <arg name="rviz_config" default="default"/>
+  <arg name="rviz_config" default="ibvs"/>
 
   <node name="rviz" pkg="rviz" type="rviz" required="true" 
     args="-d $(find gestelt_bringup)/launch/rviz/$(arg rviz_config).rviz"/>

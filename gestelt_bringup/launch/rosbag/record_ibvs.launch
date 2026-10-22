@@ -1,0 +1,177 @@
+<launch>
+  <arg name="drone_id" default="0"/>
+  <arg name="drone_id_ns" value="drone$(arg drone_id)"/>
+  <!-- Prefix only: "-o" makes rosbag append the date and time,
+       e.g. ~/bag_files/bag_2026-10-22-14-03-05.bag. The folder must already exist. -->
+  <arg name="bag_prefix" default="$(env HOME)/storage/bag_files/bag"/>
+
+  <!-- Topics are grouped as: ROS/TF, IBVS + MPC, perception, experiment telemetry,
+       trajectory server / controller, visualization, camera, Gazebo / Unity sim, mavros.
+       /clock is intentionally not recorded: play back with "rosbag play -\-clock".
+       /rosout_agg is not recorded: the live rosout node regenerates it from /rosout. -->
+  <node pkg="rosbag" type="record" name="$(arg drone_id_ns)_ibvs_record" output="screen"
+    args="--lz4 -b 2048 -o $(arg bag_prefix)
+      /rosout
+      /diagnostics
+      /tf
+      /tf_static
+
+      /mpc_plan_image
+      /mpc_plan_path
+      /mpc_corner_path_bl
+      /mpc_corner_path_br
+      /mpc_corner_path_tl
+      /mpc_corner_path_tr
+      /action_velocity
+      /camera_control
+      /square_center_px
+
+      /yolo_seg/mask
+      /yolo_seg/detections
+      /yolo_seg/gate_polygon
+      /gate_quad
+
+      /exp/target_ok
+      /exp/center_error_norm_px
+      /exp/estimated_depth_m
+      /exp/yaw_error_rad
+      /exp/raw_action_velocity
+      /exp/cmd_vel_final
+      /exp/alignment_hold_active
+      /exp/alignment_confirmed
+      /exp/forward_triggered
+      /exp/ibvs_timeout_active
+      /exp/trial_state
+      /exp/event_marker
+
+      /traj_server/swarm_command
+      /traj_server/mission_command
+      /$(arg drone_id_ns)/traj_server/state
+      /$(arg drone_id_ns)/planner_adaptor/exec_trajectory
+      /$(arg drone_id_ns)/geom_ctrl
+      /$(arg drone_id_ns)/vel_magnitude
+      /$(arg drone_id_ns)/warp/local_position/odom
+      /$(arg drone_id_ns)/warp/local_position/pose
+
+      /$(arg drone_id_ns)/track_markers
+      /$(arg drone_id_ns)/vehicle_marker
+      /$(arg drone_id_ns)/wp_markers
+      /$(arg drone_id_ns)/landing_target
+      /$(arg drone_id_ns)/planner/single_goal
+      /move_base_simple/goal
+      /initialpose
+      /clicked_point
+
+      /$(arg drone_id_ns)/camera/rgb/image_raw
+      /$(arg drone_id_ns)/camera/rgb/camera_info
+      /$(arg drone_id_ns)/camera/depth/image_raw
+      /$(arg drone_id_ns)/camera/depth/camera_info
+      /$(arg drone_id_ns)/camera/depth/points
+      /$(arg drone_id_ns)/camera/parameter_descriptions
+      /$(arg drone_id_ns)/camera/parameter_updates
+
+      /gazebo/link_states
+      /gazebo/model_states
+      /gazebo/performance_metrics
+      /gazebo/parameter_descriptions
+      /gazebo/parameter_updates
+      /$(arg drone_id_ns)/collision_sensor
+      /agent001/collision
+      /agent001/global/nwu_pose
+      /agent001/global/sim_nwu_pose
+      /agent001/image_cam_info_ooi
+      /agent001/ooi_ground_truth_frame
+      /agent001/mono_camera
+
+      /$(arg drone_id_ns)/mavlink/from
+      /$(arg drone_id_ns)/mavlink/gcs_ip
+      /$(arg drone_id_ns)/mavros/state
+      /$(arg drone_id_ns)/mavros/extended_state
+      /$(arg drone_id_ns)/mavros/sys_status
+      /$(arg drone_id_ns)/mavros/battery
+      /$(arg drone_id_ns)/mavros/estimator_status
+      /$(arg drone_id_ns)/mavros/statustext/recv
+      /$(arg drone_id_ns)/mavros/time_reference
+      /$(arg drone_id_ns)/mavros/timesync_status
+      /$(arg drone_id_ns)/mavros/radio_status
+      /$(arg drone_id_ns)/mavros/altitude
+      /$(arg drone_id_ns)/mavros/vfr_hud
+      /$(arg drone_id_ns)/mavros/wind_estimation
+      /$(arg drone_id_ns)/mavros/nav_controller_output
+      /$(arg drone_id_ns)/mavros/target_actuator_control
+      /$(arg drone_id_ns)/mavros/local_position/pose
+      /$(arg drone_id_ns)/mavros/local_position/pose_cov
+      /$(arg drone_id_ns)/mavros/local_position/odom
+      /$(arg drone_id_ns)/mavros/local_position/velocity_local
+      /$(arg drone_id_ns)/mavros/local_position/velocity_body
+      /$(arg drone_id_ns)/mavros/local_position/velocity_body_cov
+      /$(arg drone_id_ns)/mavros/local_position/accel
+      /$(arg drone_id_ns)/mavros/global_position/global
+      /$(arg drone_id_ns)/mavros/global_position/local
+      /$(arg drone_id_ns)/mavros/global_position/rel_alt
+      /$(arg drone_id_ns)/mavros/global_position/compass_hdg
+      /$(arg drone_id_ns)/mavros/global_position/gp_origin
+      /$(arg drone_id_ns)/mavros/global_position/gp_lp_offset
+      /$(arg drone_id_ns)/mavros/global_position/raw/fix
+      /$(arg drone_id_ns)/mavros/global_position/raw/gps_vel
+      /$(arg drone_id_ns)/mavros/global_position/raw/satellites
+      /$(arg drone_id_ns)/mavros/gpsstatus/gps1/raw
+      /$(arg drone_id_ns)/mavros/gpsstatus/gps2/raw
+      /$(arg drone_id_ns)/mavros/gpsstatus/gps1/rtk
+      /$(arg drone_id_ns)/mavros/gpsstatus/gps2/rtk
+      /$(arg drone_id_ns)/mavros/gps_rtk/rtk_baseline
+      /$(arg drone_id_ns)/mavros/imu/data
+      /$(arg drone_id_ns)/mavros/imu/data_raw
+      /$(arg drone_id_ns)/mavros/imu/mag
+      /$(arg drone_id_ns)/mavros/imu/temperature_imu
+      /$(arg drone_id_ns)/mavros/imu/temperature_baro
+      /$(arg drone_id_ns)/mavros/imu/static_pressure
+      /$(arg drone_id_ns)/mavros/imu/diff_pressure
+      /$(arg drone_id_ns)/mavros/odometry/in
+      /$(arg drone_id_ns)/mavros/home_position/home
+      /$(arg drone_id_ns)/mavros/setpoint_raw/local
+      /$(arg drone_id_ns)/mavros/setpoint_raw/attitude
+      /$(arg drone_id_ns)/mavros/setpoint_raw/target_local
+      /$(arg drone_id_ns)/mavros/setpoint_raw/target_global
+      /$(arg drone_id_ns)/mavros/setpoint_raw/target_attitude
+      /$(arg drone_id_ns)/mavros/setpoint_velocity/cmd_vel
+      /$(arg drone_id_ns)/mavros/setpoint_trajectory/desired
+      /$(arg drone_id_ns)/mavros/trajectory/desired
+      /$(arg drone_id_ns)/mavros/rc/in
+      /$(arg drone_id_ns)/mavros/rc/out
+      /$(arg drone_id_ns)/mavros/manual_control/control
+      /$(arg drone_id_ns)/mavros/esc_info
+      /$(arg drone_id_ns)/mavros/esc_status
+      /$(arg drone_id_ns)/mavros/esc_telemetry
+      /$(arg drone_id_ns)/mavros/adsb/vehicle
+      /$(arg drone_id_ns)/mavros/cam_imu_sync/cam_imu_stamp
+      /$(arg drone_id_ns)/mavros/camera/image_captured
+      /$(arg drone_id_ns)/mavros/debug_value/debug
+      /$(arg drone_id_ns)/mavros/debug_value/debug_vector
+      /$(arg drone_id_ns)/mavros/debug_value/debug_float_array
+      /$(arg drone_id_ns)/mavros/debug_value/named_value_float
+      /$(arg drone_id_ns)/mavros/debug_value/named_value_int
+      /$(arg drone_id_ns)/mavros/geofence/waypoints
+      /$(arg drone_id_ns)/mavros/rallypoint/waypoints
+      /$(arg drone_id_ns)/mavros/mission/waypoints
+      /$(arg drone_id_ns)/mavros/mission/reached
+      /$(arg drone_id_ns)/mavros/hil/controls
+      /$(arg drone_id_ns)/mavros/hil/actuator_controls
+      /$(arg drone_id_ns)/mavros/landing_target/pose_in
+      /$(arg drone_id_ns)/mavros/landing_target/lt_marker
+      /$(arg drone_id_ns)/mavros/log_transfer/raw/log_entry
+      /$(arg drone_id_ns)/mavros/log_transfer/raw/log_data
+      /$(arg drone_id_ns)/mavros/mag_calibration/status
+      /$(arg drone_id_ns)/mavros/mag_calibration/report
+      /$(arg drone_id_ns)/mavros/mount_control/orientation
+      /$(arg drone_id_ns)/mavros/mount_control/status
+      /$(arg drone_id_ns)/mavros/param/param_value
+      /$(arg drone_id_ns)/mavros/px4flow/raw/optical_flow_rad
+      /$(arg drone_id_ns)/mavros/px4flow/ground_distance
+      /$(arg drone_id_ns)/mavros/px4flow/temperature
+      /$(arg drone_id_ns)/mavros/terrain/report
+      /$(arg drone_id_ns)/mavros/tunnel/out
+  ">
+  </node>
+
+</launch>
