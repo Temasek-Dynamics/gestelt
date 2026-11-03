@@ -244,10 +244,13 @@ def _rotate_vec_by_quat_batch(v, qs):
 
 def compute_gate_metrics(position_array, velocity_array, attitude_array, window_quat,
                          gate_center=np.array([1.5, 0.0, 1.0]),
-                         target_vel=None):
+                         target_vel=None, velocity_in_body_frame=False):
     """
     position_array : (T, 3)  drone positions [x, y, z]
     velocity_array : (T, 6)  [ang_x, ang_y, ang_z, lin_x, lin_y, lin_z]
+    velocity_in_body_frame : if True, the linear velocity is body-frame (as recorded from the
+                             mavros odometry) and is rotated into the world frame with
+                             attitude_array before the metrics are computed.
     attitude_array : (T, 4)  quaternion [x, y, z, w]
     window_quat    : (4,)    gate orientation quaternion [x, y, z, w]
     target_vel     : (3,)    desired velocity at gate crossing; if None, uses vy/vz deviation
@@ -265,6 +268,8 @@ def compute_gate_metrics(position_array, velocity_array, attitude_array, window_
     pos_err = float(np.linalg.norm(pos_at_gate - gate_center))
 
     vel_at_gate = velocity_array[t_star, 3:6]
+    if velocity_in_body_frame:
+        vel_at_gate = _rotate_vec_by_quat(vel_at_gate, attitude_array[t_star])
     if target_vel is not None:
         vel_err = np.linalg.norm(vel_at_gate - np.asarray(target_vel))
     else:

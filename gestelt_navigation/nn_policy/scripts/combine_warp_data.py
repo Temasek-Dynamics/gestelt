@@ -13,6 +13,7 @@ import os
 import pickle
 import argparse
 import shutil
+import numpy as np
 import rospkg
 
 
@@ -38,13 +39,21 @@ def count_episodes(data):
 
 
 def combine(datasets):
-    merged = {0: {k: [] for k in KEYS}}
+    # Optional keys (e.g. vision_position) are kept if any file has them; files without
+    # them are padded with NaN samples so every key stays aligned with "position".
+    keys = KEYS + sorted({k for d in datasets for k in d[0]} - set(KEYS))
+    merged = {0: {k: [] for k in keys}}
     for data in datasets:
-        for k in KEYS:
-            merged[0][k].extend(data[0][k])
+        for k in keys:
+            if k in data[0]:
+                merged[0][k].extend(data[0][k])
+            else:
+                dim = 4 if k.endswith("rotation") else 3
+                merged[0][k].extend(None if p is None else np.full(dim, np.nan)
+                                    for p in data[0]["position"])
         # Add a None separator between files (unless the file already ends with one)
         if data[0]["position"] and data[0]["position"][-1] is not None:
-            for k in KEYS:
+            for k in keys:
                 merged[0][k].append(None)
     return merged
 

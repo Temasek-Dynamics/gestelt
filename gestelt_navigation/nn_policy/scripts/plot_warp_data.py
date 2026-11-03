@@ -130,7 +130,8 @@ def plot_orientations(episodes, save_dir=None):
 
         t_star, pos_at_gate, pos_err, vel_at_gate, vel_err, euler_at_gate, x_dot, z_dot = \
             compute_gate_metrics(pos_n, vel_6dof, att_n, _Q_GATE,
-                                 gate_center=_GATE_CENTER, target_vel=None)
+                                 gate_center=_GATE_CENTER, target_vel=None,
+                                 velocity_in_body_frame=True)
 
         ax = fig.add_subplot(rows, cols, env_id + 1, projection="3d")
         ax.view_init(elev=20, azim=180)
@@ -199,7 +200,8 @@ def print_aggregate_metrics(episodes, pos_err_max=0.6, target_speed=None):
         vel_6dof = np.concatenate([np.zeros_like(vel_n), vel_n], axis=1)  # (T, 6)
         _, _, pos_err, vel_at_gate, vel_err, euler_at_gate, x_dot, z_dot = \
             compute_gate_metrics(pos_n, vel_6dof, att_n, _Q_GATE,
-                                 gate_center=_GATE_CENTER, target_vel=None)
+                                 gate_center=_GATE_CENTER, target_vel=None,
+                                 velocity_in_body_frame=True)
         pos_errs.append(pos_err)
         vel_errs.append(vel_err)
         xdots.append(x_dot)

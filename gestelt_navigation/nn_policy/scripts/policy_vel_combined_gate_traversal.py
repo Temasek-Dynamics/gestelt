@@ -11,7 +11,7 @@ import rospkg
 import yaml
 from std_msgs.msg import Int8
 from gestelt_msgs.msg import CommanderState, ExecTrajectory
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, TwistStamped
 from nav_msgs.msg import Odometry
 from enum import Enum
 import roslib.packages
@@ -154,6 +154,19 @@ class TEST_RENDER(object):
             target_vel = np.zeros((1, 3))
             self.previous_action = torch.tensor(self.init_a, dtype=torch.float32)
 
+    def start_policy(self):
+        """Clear the GRU hidden state (and previous action) *before* enabling the policy,
+        so every flight starts from a zero state however the previous one ended."""
+        h_before = self.h
+        if h_before is None:
+            print("[GRU] hidden state before start: None (already clear)")
+        else:
+            print(f"[GRU] hidden state before start was NOT clear: shape={tuple(h_before.shape)} "
+                  f"|h|={h_before.norm().item():.4f} max|h|={h_before.abs().max().item():.4f}  -> clearing")
+        self.reset_h(True)
+        print(f"[GRU] hidden state after reset: {self.h} | previous_action = {self.previous_action.numpy().round(3)}")
+        self.start_msg = True
+
     def update_window_info(self, window_pose, window_velocity, window_orientation):
         self.window_position = torch.tensor(window_pose, dtype=torch.float32)
         self.window_velocity = torch.tensor(window_velocity, dtype=torch.float32)
@@ -257,9 +270,10 @@ class NN_POLICY_PLANNER(object):
     def __init__(self, mission_command_mode, policy, inference_timestep, max_angular_rates, warp_jax,
                  to_transform_odom, to_transform_policy, recovery_mode,
                  window_position, window_velocity, window_degrees,
-                 config_param=None):
+                 config_param=None, use_return_path=True):
 
         self.recovery_mode = recovery_mode
+        self.use_return_path = use_return_path
         self.individual_recording = False
         #Creating subscribers and Publishers
         self.bullet_sim_mutex = threading.Lock()
@@ -335,6 +349,21 @@ class NN_POLICY_PLANNER(object):
         if self.has_vision_pose:
             self.vision_pose_sub_ = rospy.Subscriber("/drone0/mavros/vision_pose/pose", PoseStamped, self.visionPoseCb, queue_size=10)
 
+        # Optionally use the Vicon (vrpn) twist for gate-metric / recorded velocities, if it's actually publishing
+        vicon_twist_topic = "/vrpn_client_node/warping6/twist"
+        try:
+            rospy.wait_for_message(vicon_twist_topic, TwistStamped, timeout=2.0)
+            self.has_vicon_twist = True
+            print(f"Detected active {vicon_twist_topic} - using it for gate-metric velocities")
+        except rospy.ROSException:
+            self.has_vicon_twist = False
+            print(f"{vicon_twist_topic} has no incoming messages - using odom velocity for gate metrics")
+
+        self.vicon_vel = np.zeros(3)
+        self.vicon_velocity_list = []
+        if self.has_vicon_twist:
+            self.vicon_twist_sub_ = rospy.Subscriber(vicon_twist_topic, TwistStamped, self.viconTwistCb, queue_size=10)
+
         self.swarm_mode_pub_ = rospy.Publisher('/traj_server/swarm_command', Int8, queue_size=5)
         self.commander_state_sub_ = rospy.Subscriber("/drone0/traj_server/state",CommanderState, self.commStateCb, queue_size = 10)
         self.drone_pose_sub_ = rospy.Subscriber("/drone0/mavros/local_position/pose",PoseStamped, self.poseCb, queue_size = 10)
@@ -384,6 +413,9 @@ class NN_POLICY_PLANNER(object):
                 "rotation": [],
                 "omega": [],
                 "action": [],
+                "vision_position": [],
+                "vision_rotation": [],
+                "vision_velocity": [],
             }
         }
         self.record_counter = 0
@@ -409,6 +441,13 @@ class NN_POLICY_PLANNER(object):
         self.attitude_mode_toggle = 0
         self.action = np.zeros((1,4))
         self.recovery_vel_start_time = None
+
+        ## Return path to the init position: the setpoint is a "carrot" kept lookahead
+        ## metres ahead of the drone along the straight line, so it never stops-and-goes.
+        self.return_lookahead = 0.5  # m; larger = faster return, smaller = slower
+        self.return_start = None
+        self.return_goal = None
+        self.return_progress = 0.0   # furthest distance reached along the path (never decreases)
         time.sleep(1)
         self.policy_evaluation_timer = rospy.Timer(rospy.Duration(0.02), self.nn_evaluation)
         
@@ -473,7 +512,7 @@ class NN_POLICY_PLANNER(object):
         self.warp_mission_command_mode = msg.data
         print(f"Mission Mode changed to {self.warp_mission_command_mode}")
         if msg.data == 2:
-            self.policy.start_msg = True
+            self.policy.start_policy()
             if self.record_now:
                 self.individual_recording = True
 
@@ -499,6 +538,10 @@ class NN_POLICY_PLANNER(object):
     def visionPoseCb(self, msg):
         self.vision_pos = np.array([msg.pose.position.x, msg.pose.position.y, msg.pose.position.z])
         self.vision_quat = np.array([msg.pose.orientation.x, msg.pose.orientation.y, msg.pose.orientation.z, msg.pose.orientation.w])
+
+    def viconTwistCb(self, msg):
+        # vrpn twist is a world-frame linear velocity, kept in the same frame as vision_pose
+        self.vicon_vel = np.array([msg.twist.linear.x, msg.twist.linear.y, msg.twist.linear.z])
 
     def odomCb(self, msg):
         self.drone_qd = np.array([msg.twist.twist.angular.x, msg.twist.twist.angular.y, msg.twist.twist.angular.z])
@@ -548,11 +591,31 @@ class NN_POLICY_PLANNER(object):
         elif self.drone_state == DRONESTATE["MISSION"].value:
             self.executeMission()
 
+    def current_waypoint(self):
+        """Carrot setpoint: lookahead metres ahead of the drone's projection onto the return path."""
+        # Drop a stale path if init_pos_numpy was changed elsewhere (e.g. to end_pos)
+        if self.return_goal is not None and not np.allclose(self.return_goal, self.init_pos_numpy[0]):
+            self.return_goal = None
+        if self.return_goal is None:
+            return self.init_pos_numpy[0]
+        path = self.return_goal - self.return_start
+        length = np.linalg.norm(path)
+        if length < 1e-6:
+            return self.return_goal
+        direction = path / length
+        s = float(np.dot(np.asarray(self.drone_pos, dtype=float).reshape(3) - self.return_start, direction))
+        self.return_progress = max(self.return_progress, s)
+        carrot = min(self.return_progress + self.return_lookahead, length)
+        if carrot >= length:
+            self.return_goal = None  # carrot reached the goal; hold init_pos_numpy from here
+        return self.return_start + direction * carrot
+
     def publishPVA(self):
+        wp = self.current_waypoint()
         pva_traj_msg = ExecTrajectory()
-        pva_traj_msg.transform.translation.x = self.init_pos_numpy[:,0]
-        pva_traj_msg.transform.translation.y = self.init_pos_numpy[:,1]
-        pva_traj_msg.transform.translation.z = self.init_pos_numpy[:,2]
+        pva_traj_msg.transform.translation.x = wp[0]
+        pva_traj_msg.transform.translation.y = wp[1]
+        pva_traj_msg.transform.translation.z = wp[2]
         pva_traj_msg.transform.rotation.x = self.init_quat[:,0]
         pva_traj_msg.transform.rotation.y = self.init_quat[:,1]
         pva_traj_msg.transform.rotation.z = self.init_quat[:,2]
@@ -639,6 +702,9 @@ class NN_POLICY_PLANNER(object):
                     self.data_store[0]["rotation"].append(warp_q_t.squeeze(0).detach().cpu().numpy())
                     self.data_store[0]["omega"].append(self.nwu_odom[:3])
                     self.data_store[0]["action"].append(nn_action.squeeze(0).detach().cpu().numpy())
+                    self.data_store[0]["vision_position"].append(self.vision_pos.copy() if self.has_vision_pose else np.full(3, np.nan))
+                    self.data_store[0]["vision_rotation"].append(self.vision_quat.copy() if self.has_vision_pose else np.full(4, np.nan))
+                    self.data_store[0]["vision_velocity"].append(self.vicon_vel.copy() if self.has_vicon_twist else np.full(3, np.nan))
                 self.record_counter += self.inference_timestep
 
 
@@ -727,6 +793,8 @@ class NN_POLICY_PLANNER(object):
                     if self.has_vision_pose:
                         self.vision_position_list.append(self.vision_pos)
                         self.vision_attitude_list.append(self.vision_quat)
+                    if self.has_vicon_twist:
+                        self.vicon_velocity_list.append(self.vicon_vel)
 
             elif self.mission_command_mode == 3:
                 self.publishVEL()
@@ -759,7 +827,12 @@ class NN_POLICY_PLANNER(object):
                         else:
                             self.position_array = np.array(self.position_list)
                             self.attitude_array = np.array(self.attitude_list)
-                        self.velocity_array = np.array(self.velocity_list)
+                        if self.has_vicon_twist:
+                            # (T,6) [ang, lin] with world-frame Vicon linear velocity; angular unused by the metrics
+                            vicon_lin = np.array(self.vicon_velocity_list)
+                            self.velocity_array = np.concatenate([np.zeros_like(vicon_lin), vicon_lin], axis=1)
+                        else:
+                            self.velocity_array = np.array(self.velocity_list)
                         gate_center = self.window_position[0]       # (3,) [x, y, z]
                         window_quat = self.window_quaternion[0]     # (4,) [x, y, z, w]
                         target_vel  = self.window_velocity[0]       # (3,) desired velocity at crossing
@@ -785,6 +858,7 @@ class NN_POLICY_PLANNER(object):
                         if self.has_vision_pose:
                             self.vision_position_list = []
                             self.vision_attitude_list = []
+                        self.vicon_velocity_list = []
 
             elif self.mission_command_mode == 4:
                 self.publishGeomCtrl()
@@ -813,6 +887,9 @@ class NN_POLICY_PLANNER(object):
                     "rotation": [],
                     "omega": [],
                     "action": [],
+                    "vision_position": [],
+                    "vision_rotation": [],
+                    "vision_velocity": [],
                 }
             }
             self.record_now = True
@@ -846,6 +923,11 @@ class NN_POLICY_PLANNER(object):
         z = 1.5
         new_pos = np.array([[x, y, z]])
         self.init_pos_numpy = new_pos
+        if self.use_return_path:
+            self.return_start = np.asarray(self.drone_pos, dtype=float).reshape(3).copy()
+            self.return_goal = new_pos[0].astype(float).copy()
+            self.return_progress = 0.0
+            print(f"Return path from {np.round(self.return_start, 2)} to {self.return_goal} (lookahead {self.return_lookahead} m)")
         # self.init_quat = self.update_init_orientation_drone(new_pos, self.window_position)
         self.init_quat = np.array([[0.0, 0.0, 0.0, 1.0]])
         self.policy.update_init_pos_drone(new_pos)
@@ -875,7 +957,7 @@ class NN_POLICY_PLANNER(object):
             return
         print("Settle complete. Starting NN recording.")
         self.individual_recording = True
-        self.policy.start_msg = True
+        self.policy.start_policy()
         self.warp_mission_command_mode = 2
 
     def _append_separator_and_restart_cb(self, event):
@@ -942,9 +1024,10 @@ class NN_POLICY_PLANNER(object):
 if __name__=="__main__":
     signal(SIGINT, handler)
     print("STARTING NODE")
-    policy_file = "20260909-175059" #"20260715-150205" #Potential 20260728-135438 #20260723-180713#'20260705-155924' #"20260702-145013" To test fly real drone #"20260629-091116" This is another good 60 degrees demo #"20260626-204830" #"20260618-005845" very bad#"20260618-005738"also pretty good #"20260618-005702" a bit vibratory #"20260618-005626" bad #"20260617-201947" bad #"20260617-201914 best tracking reasonable in flight" #"20260617-201703 worse tracking" #"20260617-172533"# This likely to work #"20260616-174028" to test in real flight #"20260616-150838" #"20260608-230203" bad 60 degrees. To compare with 20260608-170520 #"20260608-233141" good 30 degrees for gazebo trained with thrust DR also #"20260608-170520 good demo for 60 degrees gazebo. max body rates of 4.0 "#"20260604-222931" #"20260604-201453 good 30 degrees demo" #"20260604-095607" #"20260603-121142" #"20260603-121213" another 60 degrees gazebo demo. To test in real #"20260529-113935 60 degrees gazebo demo" #"20260521-090040" #"20260518-213037 30 degrees demo" #"20260519-121802" #"20260513-185143" #"20260513-185035" #"20260402-204842 This is high fidelity forward model." #"20260306-154450 - with gru. more reasonable" #"20260304-161010" #"20260304-160736 - this reasonable"#"20260225-165700" #0.02 good enough for real drone 20250527-122703   0.05-to test 20250624-181715
+    policy_file = "20261020-102552" #"20261014-185746" #"20261008-120022" #"20260921-181025"#"20260909-175059" #"20260715-150205" #Potential 20260728-135438 #20260723-180713#'20260705-155924' #"20260702-145013" To test fly real drone #"20260629-091116" This is another good 60 degrees demo #"20260626-204830" #"20260618-005845" very bad#"20260618-005738"also pretty good #"20260618-005702" a bit vibratory #"20260618-005626" bad #"20260617-201947" bad #"20260617-201914 best tracking reasonable in flight" #"20260617-201703 worse tracking" #"20260617-172533"# This likely to work #"20260616-174028" to test in real flight #"20260616-150838" #"20260608-230203" bad 60 degrees. To compare with 20260608-170520 #"20260608-233141" good 30 degrees for gazebo trained with thrust DR also #"20260608-170520 good demo for 60 degrees gazebo. max body rates of 4.0 "#"20260604-222931" #"20260604-201453 good 30 degrees demo" #"20260604-095607" #"20260603-121142" #"20260603-121213" another 60 degrees gazebo demo. To test in real #"20260529-113935 60 degrees gazebo demo" #"20260521-090040" #"20260518-213037 30 degrees demo" #"20260519-121802" #"20260513-185143" #"20260513-185035" #"20260402-204842 This is high fidelity forward model." #"20260306-154450 - with gru. more reasonable" #"20260304-161010" #"20260304-160736 - this reasonable"#"20260225-165700" #0.02 good enough for real drone 20250527-122703   0.05-to test 20250624-181715
     print(f"POLICY PATH IS {policy_file}") 
     recovery_mode = 2 #1 for position, 2 for velocity, 3 for attitude
+    use_return_path = True #True: smooth carrot path back to init, False: jump setpoint straight to init
 
     rospack = rospkg.RosPack()
     path = rospack.get_path('nn_policy')
@@ -1038,7 +1121,7 @@ if __name__=="__main__":
                                           inference_timestep=delta_time, max_angular_rates = max_angular_rate,
                                           warp_jax=warp_jax, to_transform_odom=to_transform_odom, to_transform_policy=to_transform_policy, recovery_mode=recovery_mode,
                                           window_position=window_position, window_velocity=window_velocity, window_degrees=window_degrees,
-                                          config_param=config_params)
+                                          config_param=config_params, use_return_path=use_return_path)
 
     rospy.spin()
 

@@ -11,7 +11,7 @@ FOLDER_NAME="circular_trajectory"
 echo "Transferring '$SRC_PATH' to '$DEST_USER@$DEST_HOST:$DEST_PATH'..."
 # rsync -avz yanrui@$DEST_HOST:/home/yanrui/tempstorage/perceptive_diff_drone/examples/logs/$FOLDER_NAME/$1 /home/yanrui/storage/Difflying/examples/logs/$FOLDER_NAME
 # rsync -avz yanrui@$DEST_HOST:/home/yanrui/tempstorage/perceptive_diff_drone/examples/logs/$FOLDER_NAME/$1 /home/yanrui/storage/gestelt_ws/src/gestelt/gestelt_navigation/nn_policy/logs/$FOLDER_NAME
-rsync -avz /home/yanrui/storage/gestelt_ws/src/gestelt/gestelt_navigation/nn_policy/warp_data/$1/ yanrui@$DEST_HOST:/home/yanrui/tempstorage/perceptive_diff_drone/data/$2
+rsync -avz /home/yanrui/storage/gestelt_ws/src/gestelt/gestelt_navigation/nn_policy/warp_data/$1/ yanrui@$DEST_HOST:/home/yanrui/tempstorage3/perceptive_diff_drone/data/$2
 
 
 
