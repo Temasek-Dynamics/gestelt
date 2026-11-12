@@ -275,6 +275,9 @@ class NN_POLICY_PLANNER(object):
     def geomCB(self, msg):
         self.geom_body_rate = np.array([msg.body_rate.x, msg.body_rate.y, msg.body_rate.z])
         self.geom_thrust = msg.thrust
+        # Relay body rates as they arrive (~100 Hz) instead of on the 20 Hz event timer
+        if self.drone_state == DRONESTATE["MISSION"].value and self.mission_command_mode == 4:
+            self.publishGeomCtrl()
 
     def warpPoseCB(self,msg):
         self.warp_q = np.array([msg.pose.position.x, msg.pose.position.y,msg.pose.position.z, msg.pose.orientation.x, msg.pose.orientation.y, msg.pose.orientation.z, msg.pose.orientation.w])
@@ -588,7 +591,7 @@ class NN_POLICY_PLANNER(object):
                 self.publishVEL()  
 
             elif self.mission_command_mode == 4:
-                self.publishGeomCtrl()
+                pass  # relayed from geomCB at the rate commands arrive
                 
 
     def modeChgCb(self, msg):

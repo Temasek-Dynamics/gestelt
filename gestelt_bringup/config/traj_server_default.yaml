@@ -20,7 +20,8 @@ safety_box/max_z: 2.6
 
 # x position beyond which body rate control (ATTITUDE in body rate mode, or
 # GEOM) is force-cut to AUTO.LOITER
-body_rate_safety_x_limit: 1.49
+# IBVS gate run starts GEOM (mode 4) from the x=2.0 hover point, so the limit must sit above it
+body_rate_safety_x_limit: 2.5
 
 # pub_cmd_freq: Frequency at which commands are published
 pub_cmd_freq: 100.0
