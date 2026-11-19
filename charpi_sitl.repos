@@ -1,0 +1,5 @@
+repositories:
+  ../../PX4-Autopilot:
+    type: git
+    url: git@ssh.bitbucket.org:nusuav/px4-autopilot-warp.git
+    version: charpi_v1.15.4

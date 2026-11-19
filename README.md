@@ -39,6 +39,9 @@ The controller module is a state machine controlling the flow between different 
 ## Planner adaptor
 The last module, planner adaptor, acts as an abstraction layer between the controller and navigation module. This is useful because existing available planners can be integrated without any heavy modification. The only requirement is to establish a set of ROS message interfaces between the planner and planner adaptor, thereby treating the planner module as a black box. 
 
+# Charpi drone PX4 SITL (branch `gestelt_charpi_warp`)
+To install and run `roslaunch gestelt_bringup sitl_drone.launch` with the Charpi drone on a new workstation, see [docs/charpi_sitl_setup.md](docs/charpi_sitl_setup.md). The modified PX4 is at `git@ssh.bitbucket.org:nusuav/px4-autopilot-warp.git`, branch `charpi_v1.15.4`.
+
 # Dependencies
 1. ROS Noetic 
 2. Ubuntu 20.04
