@@ -311,17 +311,27 @@ class NN_POLICY_PLANNER(object):
 
         self._publish_exp_status()
 
+    def hoverSetpointCb(self, msg):
+        p, q = msg.pose.position, msg.pose.orientation
+        self.hover_pos = [p.x, p.y, p.z]
+        if abs(q.x) + abs(q.y) + abs(q.z) + abs(q.w) > 1e-6:
+            # yaw only (ENU), from the quaternion
+            self.hover_yaw_rad = math.atan2(2.0 * (q.w * q.z + q.x * q.y),
+                                            1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        rospy.loginfo("Hover setpoint -> (%.2f, %.2f, %.2f), yaw %.1f deg",
+                      p.x, p.y, p.z, math.degrees(self.hover_yaw_rad))
+
     def publishPVA(self):
-        yaw_deg = -125
-        yaw_rad = math.radians(yaw_deg)
+        # yaw_deg = -125   (now self.hover_yaw_rad, default -125 deg)
+        yaw_rad = self.hover_yaw_rad
         qz = math.sin(yaw_rad / 2.0)
         qw = math.cos(yaw_rad / 2.0)
         # New by zzr
 
         pva_traj_msg = ExecTrajectory()
-        pva_traj_msg.transform.translation.x = 2.0 #1.4258818626403809
-        pva_traj_msg.transform.translation.y = 3.5 #2.9743916034698486
-        pva_traj_msg.transform.translation.z = 1
+        pva_traj_msg.transform.translation.x = self.hover_pos[0] # was 2.0
+        pva_traj_msg.transform.translation.y = self.hover_pos[1] # was 3.5
+        pva_traj_msg.transform.translation.z = self.hover_pos[2] # was 1
         pva_traj_msg.transform.rotation.x = 0
         pva_traj_msg.transform.rotation.y = 0
         pva_traj_msg.transform.rotation.z = qz
