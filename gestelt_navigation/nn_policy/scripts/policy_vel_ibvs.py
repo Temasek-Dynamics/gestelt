@@ -124,6 +124,18 @@ class NN_POLICY_PLANNER(object):
         self.geom_controller_sub_ = rospy.Subscriber('/drone0/setpoint_raw/attitude', AttitudeTarget, self.geomCB, queue_size=5)
         self.geom_controller_pub_ = rospy.Publisher("/drone0/geom_ctrl", AttitudeTarget, queue_size = 5)
 
+        # Hover setpoint used by publishPVA() (mission mode 1). Defaults = the original
+        # hard-coded start point. Change it at runtime (e.g. for camera/gate calibration):
+        #   rostopic pub -1 /policy/hover_setpoint geometry_msgs/PoseStamped \
+        #     '{pose: {position: {x: 2.5, y: 4.3, z: 1.0}, orientation: {z: -0.887, w: 0.462}}}'
+        # An all-zero orientation keeps the current yaw.
+        self.hover_pos = [rospy.get_param('~hover_x', 2.0),
+                          rospy.get_param('~hover_y', 3.5),
+                          rospy.get_param('~hover_z', 1.0)]
+        self.hover_yaw_rad = math.radians(rospy.get_param('~hover_yaw_deg', -125.0))
+        self.hover_setpoint_sub_ = rospy.Subscriber('/policy/hover_setpoint', PoseStamped,
+                                                    self.hoverSetpointCb, queue_size=1)
+
         self.ibvs_vel_action_sub_ = rospy.Subscriber('/action_velocity', Twist, self.ibvs_vel_CB, queue_size=5)
         
         #PVA controller trajectory Publisher
